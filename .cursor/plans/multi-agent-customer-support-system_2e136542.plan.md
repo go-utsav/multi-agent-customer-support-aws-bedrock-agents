@@ -4,10 +4,10 @@ overview: Build a deployable AWS SAM project that demonstrates a multi-agent cus
 todos:
   - id: batch-a
     content: "Batch A: requirements.txt + SAM/README scaffolding (smallest approval set)"
-    status: in_progress
+    status: completed
   - id: batch-b
     content: "Batch B: ReAct ASL + core Lambdas (parse, determine, tool stubs, reason, respond)"
-    status: pending
+    status: in_progress
   - id: batch-c
     content: "Batch C: Safeguards (timeouts + DynamoDB circuit breaker) and integrate into Bedrock calls"
     status: pending

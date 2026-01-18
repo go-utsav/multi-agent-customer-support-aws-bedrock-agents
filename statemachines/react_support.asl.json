@@ -1,0 +1,135 @@
+{
+  "Comment": "ReAct Pattern Implementation for Customer Support",
+  "StartAt": "ParseUserRequest",
+  "States": {
+    "ParseUserRequest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ParseUserRequestFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.parsed",
+      "Next": "DetermineAction"
+    },
+    "DetermineAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${DetermineActionFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.decision",
+      "Next": "ActionChoice"
+    },
+    "ActionChoice": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.decision.Payload.actionType",
+          "StringEquals": "troubleshoot",
+          "Next": "TroubleshootingAction"
+        },
+        {
+          "Variable": "$.decision.Payload.actionType",
+          "StringEquals": "billing",
+          "Next": "BillingAction"
+        },
+        {
+          "Variable": "$.decision.Payload.actionType",
+          "StringEquals": "escalate",
+          "Next": "EscalateAction"
+        }
+      ],
+      "Default": "GenerateResponse"
+    },
+    "TroubleshootingAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${TroubleshootingFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "ReasonAboutResults"
+    },
+    "BillingAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${BillingFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "ReasonAboutResults"
+    },
+    "EscalateAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EscalateFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "ReasonAboutResults"
+    },
+    "ReasonAboutResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ReasoningFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.reasoning",
+      "Next": "NeedMoreActions"
+    },
+    "NeedMoreActions": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reasoning.Payload.needMoreActions",
+          "BooleanEquals": true,
+          "Next": "DetermineAction"
+        }
+      ],
+      "Default": "GenerateResponse"
+    },
+    "GenerateResponse": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${GenerateResponseFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.response",
+      "Next": "EvaluateConfidence"
+    },
+    "EvaluateConfidence": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EvaluateConfidenceFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.confidence",
+      "End": true
+    }
+  }
+}
+
