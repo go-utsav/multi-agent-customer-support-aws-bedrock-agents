@@ -1,0 +1,234 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Multi-agent customer support system (Bedrock + Step Functions + Lambda + DynamoDB)
+
+Globals:
+  Function:
+    Runtime: python3.10
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+    Environment:
+      Variables:
+        POWERTOOLS_SERVICE_NAME: multi-agent-support
+        LOG_LEVEL: INFO
+
+Parameters:
+  TitanModelId:
+    Type: String
+    Default: amazon.titan-text-express-v1
+  ClaudeSonnetModelId:
+    Type: String
+    Default: anthropic.claude-3-sonnet-20240229-v1:0
+  ClaudeHaikuModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
+
+Resources:
+  CircuitBreakerTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: serviceName
+          AttributeType: S
+      KeySchema:
+        - AttributeName: serviceName
+          KeyType: HASH
+
+  HumanReviewTasksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  ParseUserRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.parse_user_request.handler.lambda_handler
+
+  DetermineActionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.determine_action.handler.lambda_handler
+
+  TroubleshootingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.tool_troubleshoot.handler.lambda_handler
+
+  BillingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.tool_billing.handler.lambda_handler
+
+  EscalateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.tool_escalate.handler.lambda_handler
+
+  ReasoningFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.reason_about_results.handler.lambda_handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CircuitBreakerTable
+      Environment:
+        Variables:
+          CIRCUIT_BREAKER_TABLE: !Ref CircuitBreakerTable
+          CLAUDE_SONNET_MODEL_ID: !Ref ClaudeSonnetModelId
+
+  GenerateResponseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.generate_response.handler.lambda_handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CircuitBreakerTable
+      Environment:
+        Variables:
+          CIRCUIT_BREAKER_TABLE: !Ref CircuitBreakerTable
+          TITAN_MODEL_ID: !Ref TitanModelId
+          CLAUDE_SONNET_MODEL_ID: !Ref ClaudeSonnetModelId
+          CLAUDE_HAIKU_MODEL_ID: !Ref ClaudeHaikuModelId
+
+  EvaluateConfidenceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.evaluate_confidence.handler.lambda_handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+      Environment:
+        Variables:
+          TITAN_MODEL_ID: !Ref TitanModelId
+
+  CreateHumanTaskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.create_human_task.handler.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HumanReviewTasksTable
+      Environment:
+        Variables:
+          HUMAN_TASKS_TABLE: !Ref HumanReviewTasksTable
+
+  CheckHumanReviewStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.check_human_review_status.handler.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref HumanReviewTasksTable
+      Environment:
+        Variables:
+          HUMAN_TASKS_TABLE: !Ref HumanReviewTasksTable
+
+  ProcessHumanFeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.process_human_feedback.handler.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HumanReviewTasksTable
+      Environment:
+        Variables:
+          HUMAN_TASKS_TABLE: !Ref HumanReviewTasksTable
+
+  DeliverResponseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.deliver_response.handler.lambda_handler
+
+  ReactSupportStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: statemachines/react_support.asl.json
+      DefinitionSubstitutions:
+        ParseUserRequestFunctionArn: !GetAtt ParseUserRequestFunction.Arn
+        DetermineActionFunctionArn: !GetAtt DetermineActionFunction.Arn
+        TroubleshootingFunctionArn: !GetAtt TroubleshootingFunction.Arn
+        BillingFunctionArn: !GetAtt BillingFunction.Arn
+        EscalateFunctionArn: !GetAtt EscalateFunction.Arn
+        ReasoningFunctionArn: !GetAtt ReasoningFunction.Arn
+        GenerateResponseFunctionArn: !GetAtt GenerateResponseFunction.Arn
+        EvaluateConfidenceFunctionArn: !GetAtt EvaluateConfidenceFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ParseUserRequestFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref DetermineActionFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref TroubleshootingFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref BillingFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref EscalateFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ReasoningFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref GenerateResponseFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref EvaluateConfidenceFunction
+
+  HumanReviewStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: statemachines/human_review.asl.json
+      DefinitionSubstitutions:
+        CreateHumanTaskFunctionArn: !GetAtt CreateHumanTaskFunction.Arn
+        CheckHumanReviewStatusFunctionArn: !GetAtt CheckHumanReviewStatusFunction.Arn
+        ProcessHumanFeedbackFunctionArn: !GetAtt ProcessHumanFeedbackFunction.Arn
+        DeliverResponseFunctionArn: !GetAtt DeliverResponseFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CreateHumanTaskFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CheckHumanReviewStatusFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ProcessHumanFeedbackFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref DeliverResponseFunction
+
+Outputs:
+  ReactSupportStateMachineArn:
+    Description: ARN of the ReAct support orchestrator
+    Value: !Ref ReactSupportStateMachine
+  HumanReviewStateMachineArn:
+    Description: ARN of the human review workflow
+    Value: !Ref HumanReviewStateMachine
