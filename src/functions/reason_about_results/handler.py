@@ -6,6 +6,7 @@ import os
 from aws_lambda_powertools import Logger
 
 from shared.bedrock_client import extract_claude_text, invoke_claude_messages
+from shared.timeout import SoftTimeoutError, with_soft_timeout
 
 logger = Logger()
 
@@ -38,13 +39,27 @@ Based on the above information:
 """
 
     model_id = os.getenv("CLAUDE_SONNET_MODEL_ID", "anthropic.claude-3-sonnet-20240229-v1:0")
-    body = invoke_claude_messages(
-        model_id=model_id,
-        user_text=prompt,
-        max_tokens=800,
-        temperature=0.2,
-        top_p=0.9,
-    )
+    def _call():
+        return invoke_claude_messages(
+            service_name="reasoning",
+            model_id=model_id,
+            user_text=prompt,
+            max_tokens=800,
+            temperature=0.2,
+            top_p=0.9,
+        )
+
+    try:
+        body = with_soft_timeout(10.0, _call)
+    except SoftTimeoutError:
+        # Graceful degradation: ask for simpler input / defer action
+        return {
+            "reasoning": "Reasoning timed out. Additional action needed: NO",
+            "needMoreActions": False,
+            "userRequest": user_request,
+            "actionResults": action_result,
+            "conversationHistory": conversation_history,
+        }
     reasoning_text = extract_claude_text(body)
 
     need_more_actions = "additional action needed" in reasoning_text.lower() or reasoning_text.strip().lower().endswith("yes")

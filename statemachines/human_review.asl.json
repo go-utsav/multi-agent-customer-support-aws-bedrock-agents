@@ -1,0 +1,70 @@
+{
+  "Comment": "Human-in-the-Loop AI Workflow",
+  "StartAt": "RequestHumanReview",
+  "States": {
+    "RequestHumanReview": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CreateHumanTaskFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.humanTask",
+      "Next": "WaitForHumanReview"
+    },
+    "WaitForHumanReview": {
+      "Type": "Wait",
+      "Seconds": 10,
+      "Next": "CheckHumanReviewStatus"
+    },
+    "CheckHumanReviewStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CheckHumanReviewStatusFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.reviewStatus",
+      "Next": "IsReviewComplete"
+    },
+    "IsReviewComplete": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reviewStatus.Payload.reviewStatus",
+          "StringEquals": "COMPLETED",
+          "Next": "ProcessHumanFeedback"
+        }
+      ],
+      "Default": "WaitForHumanReview"
+    },
+    "ProcessHumanFeedback": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ProcessHumanFeedbackFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.final",
+      "Next": "DeliverResponse"
+    },
+    "DeliverResponse": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${DeliverResponseFunctionArn}",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "End": true
+    }
+  }
+}
+

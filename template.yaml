@@ -118,6 +118,26 @@ Resources:
           CLAUDE_SONNET_MODEL_ID: !Ref ClaudeSonnetModelId
           CLAUDE_HAIKU_MODEL_ID: !Ref ClaudeHaikuModelId
 
+  ModelCoordinatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: functions.model_coordinator.handler.lambda_handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CircuitBreakerTable
+      Environment:
+        Variables:
+          CIRCUIT_BREAKER_TABLE: !Ref CircuitBreakerTable
+          TITAN_MODEL_ID: !Ref TitanModelId
+          CLAUDE_SONNET_MODEL_ID: !Ref ClaudeSonnetModelId
+          CLAUDE_HAIKU_MODEL_ID: !Ref ClaudeHaikuModelId
+
   EvaluateConfidenceFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -205,6 +225,8 @@ Resources:
             FunctionName: !Ref GenerateResponseFunction
         - LambdaInvokePolicy:
             FunctionName: !Ref EvaluateConfidenceFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ModelCoordinatorFunction
 
   HumanReviewStateMachine:
     Type: AWS::Serverless::StateMachine
